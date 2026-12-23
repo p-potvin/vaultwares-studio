@@ -21,10 +21,42 @@ MANIFEST_SCHEMA_VERSION = 2
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-JOBS_DIR = DATA_DIR / "jobs"
-EXTERNAL_JOBS_DIR = Path("D:/vaultwares-studio-jobs/data/jobs")
+# New jobs go to <repo>/jobs, a junction to D:\vaultwares-studio-jobs\jobs.
+# The pre-November layout (data/jobs, same D: folder via the data symlink) is
+# kept read-only: jobs there still list, resume and import, but nothing new is
+# written into it.
+JOBS_DIR = ROOT / "jobs"
+LEGACY_JOBS_DIRS = (DATA_DIR / "jobs", Path("D:/vaultwares-studio-jobs/data/jobs"))
+EXTERNAL_JOBS_DIR = LEGACY_JOBS_DIRS[1]  # kept for older imports
+
+
+def job_roots() -> list[Path]:
+    """Every folder that may hold job directories, newest layout first, deduplicated."""
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for root in (Path(JOBS_DIR), *LEGACY_JOBS_DIRS):
+        try:
+            key = str(root.resolve()).lower()
+        except OSError:
+            key = str(root).lower()
+        if key in seen or not root.is_dir():
+            continue
+        seen.add(key)
+        roots.append(root)
+    return roots
+
+
+def find_job_dir(job_id: str) -> Path | None:
+    """The folder of ``job_id`` in whichever root holds it (new layout wins)."""
+    for root in job_roots():
+        candidate = root / job_id
+        if candidate.is_dir():
+            return candidate
+    return None
 DEFAULT_SOURCE_VIDEO = ROOT / "my-room.mp4"
-DEFAULT_CAMERA_PROMPT = "show me the desk from the doorway, then orbit left and rise"
+# Empty by default: the capture trajectory and the scene-scaled presets already
+# give every job a camera set. A prompt only adds keyword shots on top.
+DEFAULT_CAMERA_PROMPT = ""
 
 DEPENDENCY_INSTALL_HINTS = {
     "ffmpeg": "winget install ffmpeg",
@@ -315,10 +347,9 @@ def load_job_manifest(path: Path | str) -> JobManifest:
     return JobManifest.from_dict(payload)
 
 
-def list_job_manifests(jobs_dir: Path | str = JOBS_DIR) -> list[Path]:
-    roots = [Path(jobs_dir)]
-    if Path(jobs_dir).resolve() == JOBS_DIR.resolve() and EXTERNAL_JOBS_DIR.exists():
-        roots.append(EXTERNAL_JOBS_DIR)
+def list_job_manifests(jobs_dir: Path | str | None = None) -> list[Path]:
+    """Manifests under ``jobs_dir``, or under every job root when omitted."""
+    roots = job_roots() if jobs_dir is None else [Path(jobs_dir)]
     manifests = [path for root in roots if root.exists() for path in root.glob("*/manifest.json") if path.is_file()]
     unique: list[Path] = []
     seen_ids: set[str] = set()
@@ -334,7 +365,7 @@ def list_job_manifests(jobs_dir: Path | str = JOBS_DIR) -> list[Path]:
     return unique
 
 
-def load_latest_job_manifest(jobs_dir: Path | str = JOBS_DIR) -> JobManifest | None:
+def load_latest_job_manifest(jobs_dir: Path | str | None = None) -> JobManifest | None:
     manifests = list_job_manifests(jobs_dir)
     if not manifests:
         return None

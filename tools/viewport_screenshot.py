@@ -31,12 +31,14 @@ def _latest_job_dir() -> Path | None:
     degrades, so "has a reconstruction folder" is not enough — pick the newest
     job with a substantive cloud.splat or cloud.ply, else nothing renders.
     """
-    jobs_root = ROOT / "data" / "jobs"
-    if not jobs_root.is_dir():
+    from vaultwares_studio.pipeline import job_roots
+
+    roots = job_roots()
+    if not roots:
         return None
     min_bytes = 1024 * 1024  # 1 MB — filters the placeholder PLY
     candidates = []
-    for job in jobs_root.iterdir():
+    for job in (j for root in roots for j in root.iterdir() if j.is_dir()):
         recon = job / "reconstruction"
         if not recon.is_dir():
             continue
@@ -56,7 +58,7 @@ def main() -> int:
     settle_ms = int(float(sys.argv[3]) * 1000) if len(sys.argv) > 3 else 12_000
     job_dir = _latest_job_dir()
     if job_dir is None:
-        print("No job directory found under data/jobs.", file=sys.stderr)
+        print("No job directory found under jobs/ or data/jobs.", file=sys.stderr)
         return 1
     print(f"job dir: {job_dir}", flush=True)
 
@@ -71,6 +73,10 @@ def main() -> int:
     tab._job_dir = job_dir
 
     url = QUrl(tab._server.url())
+    # The viewer server only maps /job/* into the job folder; without the
+    # prefix the scene 404s and the viewer reports "Could not load one or more scenes".
+    if not scene_rel.startswith("job/"):
+        scene_rel = "job/" + scene_rel.lstrip("/")
     query = [f"scene={scene_rel}"]
     frame = tab._scene_framing()
     if frame:

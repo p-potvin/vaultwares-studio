@@ -109,8 +109,8 @@ class PipelineWorkspace(QFrame):
         prompt_row.addWidget(QLabel("Camera Prompt:"))
         self.prompt_edit = QTextEdit()
         self.prompt_edit.setMaximumHeight(60)
-        self.prompt_edit.setPlaceholderText("Describe camera shots...")
-        self.prompt_edit.setText(DEFAULT_CAMERA_PROMPT)
+        self.prompt_edit.setPlaceholderText(_t("camera_prompt_hint"))
+        self.prompt_edit.setPlainText(DEFAULT_CAMERA_PROMPT)
         prompt_row.addWidget(self.prompt_edit, 1)
         config_layout.addLayout(prompt_row)
 
@@ -379,9 +379,8 @@ class PipelineWorkspace(QFrame):
         # Ensure we capture preset changes
         self.manifest.metadata["preset"] = self.preset_combo.currentData() or DEFAULT_PRESET_KEY
         # Capture camera prompt from UI
-        prompt_text = self.prompt_edit.toPlainText().strip()
-        if prompt_text:
-            self.manifest.metadata["cameraPrompt"] = prompt_text
+        # Stored even when blank, so clearing the box really clears the prompt.
+        self.manifest.metadata["cameraPrompt"] = self.prompt_edit.toPlainText().strip()
         
         # Save manifest
         manifest_path = Path(self.manifest.output_dir) / "manifest.json"

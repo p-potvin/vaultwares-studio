@@ -1,29 +1,34 @@
 """Run a train-only DA3/Splatfacto stage and retain its complete provenance.
 
 This runs inside an HF Job after the standard bootstrap has populated VW_IN
-and VW_OUT.  It intentionally keeps the stable input archives and a streamed
-log alongside the worker's usual splat/checkpoint outputs; temporary training
-directories remain owned by the worker and are not copied to VW_OUT.
+and VW_OUT.  It keeps a streamed log and records the sha256 of each input
+archive in run_result.json alongside the worker's usual splat/checkpoint
+outputs. The input archives themselves are not copied to VW_OUT: they are
+already in the job's in/ prefix. Temporary training directories remain owned
+by the worker and are not copied either.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-TRAIN_ROOT = Path("/tmp/da3_recon/train")
+# da3_entrypoint trains under /tmp/da3_recon, recon_entrypoint under /tmp/recon.
+TRAIN_ROOTS = (Path("/tmp/da3_recon/train"), Path("/tmp/recon/train"))
+TRAIN_ROOT = TRAIN_ROOTS[0]
 
 
-def _latest_step(root: Path = TRAIN_ROOT) -> int | None:
+def _latest_step(root: Path | None = None) -> int | None:
     """Highest checkpoint step written so far, or None before the first save."""
     steps = []
-    for path in root.glob("**/nerfstudio_models/step-*.ckpt"):
+    roots = (root,) if root is not None else TRAIN_ROOTS
+    for path in (p for r in roots for p in r.glob("**/nerfstudio_models/step-*.ckpt")):
         digits = path.stem.split("-")[-1]
         if digits.isdigit():
             steps.append(int(digits))
@@ -116,6 +121,14 @@ def _heartbeat(process: subprocess.Popen, log, interval: float = 60.0) -> None:
             pass
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(8 * 1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         raise SystemExit("Usage: run_train_only_with_retention.py <worker command...>")
@@ -148,17 +161,15 @@ def main() -> int:
             log.flush()
         returncode = process.wait()
 
-    # These are the exact inputs used for this run.  The worker's post-training
-    # processed_min.zip is deliberately compact, so preserve the complete
-    # image-bearing handoff separately as training_input.zip.
-    retained = {
-        "frames.zip": "frames.zip",
-        "processed_min.zip": "training_input.zip",
+    # Record which inputs this run used, by hash, instead of copying them into
+    # VW_OUT. They already sit in the job's in/ prefix on HF and on the local
+    # disk that uploaded them; the old copies (frames.zip, training_input.zip)
+    # cost ~1.5 GB of upload and download per run for identical bytes.
+    inputs = {
+        name: {"sha256": _sha256(in_dir / name), "bytes": (in_dir / name).stat().st_size}
+        for name in ("frames.zip", "processed_min.zip")
+        if (in_dir / name).is_file()
     }
-    for source_name, target_name in retained.items():
-        source = in_dir / source_name
-        if source.is_file():
-            shutil.copyfile(source, out_dir / target_name)
 
     (out_dir / "run_result.json").write_text(
         json.dumps(
@@ -166,7 +177,7 @@ def main() -> int:
                 "returncode": returncode,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
                 "command": command,
-                "retained_inputs": [target for source, target in retained.items() if (in_dir / source).is_file()],
+                "inputs": inputs,
             },
             indent=2,
         ),

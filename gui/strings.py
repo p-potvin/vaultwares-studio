@@ -38,6 +38,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     "run_state":             {"EN": "Run State",                               "QC": "État d'exécution"},
     "prompt_camera":         {"EN": "Prompt Camera Director",                  "QC": "Inviter le directeur de caméra"},
     "save_prompt":           {"EN": "Save Prompt",                             "QC": "Enregistrer l'invite"},
+    "camera_prompt_hint":    {"EN": "Optional. E.g. start at the entrance, orbit left, then rise overhead",
+                              "QC": "Facultatif. P. ex. partir de l'entrée, orbiter vers la gauche, puis monter en plongée"},
     "stage_previews":        {"EN": "Stage Previews",                          "QC": "Aperçus de l'étape"},
     "artifacts":             {"EN": "Artifacts",                               "QC": "Artéfacts"},
     "run_log":               {"EN": "Run Log",                                 "QC": "Journal d'exécution"},

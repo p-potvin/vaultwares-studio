@@ -239,3 +239,5 @@ colmap-project
 # tools/push_da3_space.py at push time. The originals are the source.
 docker/da3/build_ctx/
 inputs
+# Machine-local junction to D:\vaultwares-studio-jobs\jobs (new jobs root, Nov 2026).
+/jobs

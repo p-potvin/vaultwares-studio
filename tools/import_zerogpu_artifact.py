@@ -25,7 +25,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-JOBS_ROOT = Path("D:/vaultwares-studio-jobs/data/jobs")
+JOBS_ROOT = Path("D:/vaultwares-studio-jobs/jobs")  # the new jobs root; <repo>/jobs is a junction to it
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 

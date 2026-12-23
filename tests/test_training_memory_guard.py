@@ -18,10 +18,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from prepare_zerogpu_training import (  # noqa: E402
-    CACHE_SHARE_LIMIT,
     FLAVOR_RAM_GB,
     check_host_memory,
     image_cache_gb,
+    max_frames,
+    per_frame_gb,
+    training_memory_gb,
 )
 
 HD = (1920, 1080)
@@ -83,5 +85,29 @@ def test_an_unknown_flavour_warns_rather_than_refusing():
 
 def test_the_limit_sits_between_what_survived_and_what_died():
     ram = FLAVOR_RAM_GB["l4x1"]
-    assert image_cache_gb(1600, *HD) / ram <= CACHE_SHARE_LIMIT
-    assert image_cache_gb(2000, *HD) / ram > CACHE_SHARE_LIMIT
+    assert training_memory_gb(1600, *HD) <= ram
+    assert training_memory_gb(2000, *HD) > ram
+
+
+def test_the_model_reproduces_the_measured_cache_growth():
+    """thorough3: the cgroup grew 20.4 GB while caching 2000 frames at 1080p."""
+    assert 2000 * per_frame_gb(*HD) == pytest.approx(20.4, abs=0.1)
+
+
+def test_pinning_rounds_to_powers_of_two():
+    """1080p lands in an 8 MiB block, 1536x864 in a 4 MiB one: half the cost."""
+    assert per_frame_gb(1536, 864) < 0.55 * per_frame_gb(*HD)
+    # 1600x900 is smaller than 1080p but still needs 8 MiB: barely cheaper.
+    assert per_frame_gb(1600, 900) > 0.9 * per_frame_gb(*HD)
+
+
+def test_the_old_share_rule_was_too_loose_at_1600x900():
+    """uint8 x 1/3 of 30 GB allowed 2314 frames at 1600x900; pinned, that is
+    about 30% more than the box holds."""
+    assert max_frames(FLAVOR_RAM_GB["l4x1"], 1600, 900) < 1800  # old rule: 2314
+    with pytest.raises(SystemExit):
+        check_host_memory(2300, 1600, 900, ["l4x1"], log=lambda *_: None)
+
+
+def test_lower_resolution_buys_frames_on_the_same_box():
+    assert max_frames(FLAVOR_RAM_GB["l4x1"], 1536, 864) > 2700

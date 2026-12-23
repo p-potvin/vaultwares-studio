@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import tempfile
 import threading
 import time
@@ -34,7 +33,7 @@ from typing import Callable
 # Matches nerfstudio-style "(42.3%)" progress fragments in remote log lines.
 _PERCENT_RE = re.compile(r"\((\d{1,3}(?:\.\d+)?)%\)")
 
-from .. import telemetry
+from .. import artifact_store, telemetry
 from .base import (
     CostDeniedError,
     CostEstimate,
@@ -267,6 +266,12 @@ class HfJobsStageRunner(StageRunner):
         prefix = f"jobs/{ctx.job_id}/{ctx.stage_key}"
 
         for path in ctx.inputs:
+            # Register inputs with the store so an echo of them in out/ (or a
+            # later job that needs the same frames) is linked, not downloaded.
+            try:
+                artifact_store.adopt(Path(path))
+            except OSError as exc:
+                ctx.log(f"[hf-jobs] could not register {Path(path).name} in the jobs store: {exc}")
             if ctx.skip_inputs_upload:
                 ctx.log(f"[hf-jobs] skipping upload of {path.name} (--resume-job: already on HF)")
             else:
@@ -443,31 +448,36 @@ class HfJobsStageRunner(StageRunner):
         return StageResult(status="complete", artifacts=downloaded, metadata=cost_metadata)
 
     def _download_outputs(self, api, repo: str, prefix: str, ctx: StageContext) -> list[Path]:
+        """Bring ``out/`` home, fetching only bytes that are not already on disk.
+
+        Older workers echoed their own inputs back into ``out/`` (frames.zip,
+        and the image-bearing processed_min.zip as training_input.zip) — about
+        1.5 GB per training run, identical to what was uploaded. Those files,
+        and anything already in the jobs store, are linked instead of fetched.
+        """
         out_prefix = f"{prefix}/out/"
-        remote_files = [f for f in api.list_repo_files(repo, repo_type="dataset") if f.startswith(out_prefix)]
         by_name: dict[str, Path] = {p.name: p for p in ctx.expected_outputs}
         fallback_dir = ctx.job_dir / ctx.stage_key / "remote_out"
         downloaded: list[Path] = []
-        with tempfile.TemporaryDirectory() as tmp:
-            for remote in remote_files:
-                local_tmp = api.hf_hub_download(
-                    repo_id=repo, filename=remote, repo_type="dataset", local_dir=tmp
-                )
-                relative = Path(remote[len(out_prefix):])
-                if relative.is_absolute() or ".." in relative.parts:
-                    raise ValueError(f"Invalid output artifact path: {relative}")
-                name = relative.as_posix()
-                # Only root outputs satisfy the stage contract. Nested files
-                # often share names (depth/0001 vs confidence/0001) and must
-                # retain their directories rather than overwrite each other.
-                target = by_name.get(name) if len(relative.parts) == 1 else None
-                if target is None:
-                    fallback_dir.mkdir(parents=True, exist_ok=True)
-                    target = fallback_dir / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(local_tmp, target)
-                downloaded.append(target)
-                ctx.log(f"[hf-jobs] downloaded {name} -> {target}")
+        saved_bytes = 0
+        for remote, size, sha in artifact_store.remote_out_files(api, repo, out_prefix):
+            relative = Path(remote[len(out_prefix):])
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"Invalid output artifact path: {relative}")
+            name = relative.as_posix()
+            # Only root outputs satisfy the stage contract. Nested files
+            # often share names (depth/0001 vs confidence/0001) and must
+            # retain their directories rather than overwrite each other.
+            target = by_name.get(name) if len(relative.parts) == 1 else None
+            if target is None:
+                target = fallback_dir / relative
+            how = artifact_store.fetch(api, repo, remote, target, size=size, sha256=sha)
+            if how != "downloaded":
+                saved_bytes += size or 0
+            downloaded.append(target)
+            ctx.log(f"[hf-jobs] {how} {name} -> {target}")
+        if saved_bytes:
+            ctx.log(f"[hf-jobs] skipped {saved_bytes / 1e6:,.0f} MB already on disk")
         return downloaded
 
 

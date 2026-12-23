@@ -13,17 +13,18 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from vaultwares_studio import artifact_store  # noqa: E402
 from vaultwares_studio.pipeline import (  # noqa: E402
+    JOBS_DIR,
     DigitalTwinStudioRunner,
     StageState,
+    find_job_dir,
     load_job_manifest,
     save_job_manifest,
 )
@@ -49,7 +50,7 @@ def _download_recon_outputs(job_id: str, recon_dir: Path, log) -> None:
     api = HfApi(token=token)
     repo = _resolve_repo()
     out_prefix = f"jobs/{job_id}/reconstruction/out/"
-    remote_files = [f for f in api.list_repo_files(repo, repo_type="dataset") if f.startswith(out_prefix)]
+    remote_files = artifact_store.remote_out_files(api, repo, out_prefix)
     if not remote_files:
         raise RuntimeError(f"No files found at {repo}:{out_prefix}")
     log(f"[recover] found {len(remote_files)} artifact(s) at {repo}:{out_prefix}")
@@ -62,16 +63,11 @@ def _download_recon_outputs(job_id: str, recon_dir: Path, log) -> None:
         "processed_min.zip": recon_dir / "remote_out" / "processed_min.zip",
     }
     fallback_dir = recon_dir / "remote_out"
-    with tempfile.TemporaryDirectory() as tmp:
-        for remote in remote_files:
-            local_tmp = api.hf_hub_download(
-                repo_id=repo, filename=remote, repo_type="dataset", local_dir=tmp
-            )
-            name = Path(remote).name
-            target = targets.get(name, fallback_dir / name)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(local_tmp, target)
-            log(f"[recover] {name} -> {target.relative_to(recon_dir.parent)}")
+    for remote, size, sha in remote_files:
+        relative = Path(remote[len(out_prefix):])
+        target = targets.get(relative.as_posix(), fallback_dir / relative)
+        how = artifact_store.fetch(api, repo, remote, target, size=size, sha256=sha)
+        log(f"[recover] {how} {relative.as_posix()} -> {target.relative_to(recon_dir.parent)}")
 
 
 def main() -> int:
@@ -79,7 +75,7 @@ def main() -> int:
     parser.add_argument("--job", required=True, help="Local job id, e.g. local-run-20260613-211202")
     args = parser.parse_args()
 
-    job_dir = REPO_ROOT / "data" / "jobs" / args.job
+    job_dir = find_job_dir(args.job) or JOBS_DIR / args.job
     manifest_path = job_dir / "manifest.json"
     if not manifest_path.exists():
         print(f"manifest not found: {manifest_path}", file=sys.stderr)

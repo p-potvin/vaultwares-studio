@@ -86,6 +86,9 @@ class _FakeApi:
     def list_repo_files(self, repo, repo_type):
         return []
 
+    def list_repo_tree(self, repo, path_in_repo, repo_type, recursive):
+        return []
+
 
 class _FakeRunner(HfJobsStageRunner):
     def __init__(self, schedulable: set[str]) -> None:

@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-JOBS_ROOT = Path("D:/vaultwares-studio-jobs/data/jobs")
+JOBS_ROOT = Path("D:/vaultwares-studio-jobs/jobs")  # the new jobs root; <repo>/jobs is a junction to it
 sys.path.insert(0, str(ROOT))
 
 
@@ -49,7 +49,9 @@ def import_artifact(artifact_dir: Path, job_id: str | None = None, *, require_d:
     artifact_dir = artifact_dir.resolve(strict=True)
     if require_d and artifact_dir.drive.upper() != "D:":
         raise ValueError("The downloaded artifact directory must be on D:.")
-    required = {"splat.ply", "model.zip", "processed_min.zip", "frames.zip", "training_input.zip", "summary.json", "stage.log", "run_result.json"}
+    # frames.zip and training_input.zip were echoes of the job's own inputs;
+    # newer workers no longer upload them, so they are optional here.
+    required = {"splat.ply", "model.zip", "processed_min.zip", "summary.json", "stage.log", "run_result.json"}
     present = {path.name for path in artifact_dir.iterdir() if path.is_file()}
     if missing := required - present:
         raise ValueError(f"Artifact directory is missing: {sorted(missing)}")
@@ -102,7 +104,7 @@ def import_artifact(artifact_dir: Path, job_id: str | None = None, *, require_d:
         "spend_ledger": [],
         "stages": [
             {"key": "video_intake", "title": "Video Intake", "description": "Retained source frames from L4 training.", "placement": "local", "state": "complete", "artifacts": []},
-            {"key": "frame_extraction", "title": "Frame Extraction", "description": "500 training frames retained in remote_out/frames.zip.", "placement": "local", "state": "complete", "artifacts": []},
+            {"key": "frame_extraction", "title": "Frame Extraction", "description": "Training frames are the job's frames.zip input (kept once in the jobs store).", "placement": "local", "state": "complete", "artifacts": []},
             {"key": "reconstruction", "title": "Reconstruction", "description": "Trained Splatfacto Gaussian splat.", "placement": "remote", "state": "complete", "message": "Imported completed L4 Splatfacto artifact.", "artifacts": [
                 {"label": "Gaussian splat", "kind": "ply", "path": str(recon / "cloud.ply"), "description": "Trained Gaussian-splat export."},
                 {"label": "Checkpoint", "kind": "archive", "path": str(remote / "model.zip"), "description": "Splatfacto training checkpoint."},

@@ -174,7 +174,14 @@ def colmap_camera_params(calibration_path, images_dir) -> str:
 
 
 def ensure_vocab_tree() -> Path | None:
-    """Download the pretrained vocab tree if it isn't already on disk."""
+    """Download the pretrained vocab tree if it isn't already on disk.
+
+    COLMAP 4.x: nothing to download. colmap_args() drops the path and COLMAP
+    fetches its own (current-format) tree; the returned path is only a token
+    that tells callers vocab-tree matching is available.
+    """
+    if colmap_is_modern():
+        return VOCAB_TREE_PATH
     if VOCAB_TREE_PATH.exists() and VOCAB_TREE_PATH.stat().st_size > 1_000_000:
         return VOCAB_TREE_PATH
     try:
@@ -186,7 +193,64 @@ def ensure_vocab_tree() -> Path | None:
         return None
 
 
+# COLMAP 4 moved the generic extraction/matching options out of the SIFT
+# namespace. Passing an unknown option is fatal, so every colmap command goes
+# through colmap_args(), which rewrites the old names when (and only when) the
+# installed COLMAP advertises the new ones. The same entrypoint therefore runs
+# on the 3.9 image and the 4.x image.
+_COLMAP4_RENAMES = {
+    "--SiftExtraction.use_gpu": "--FeatureExtraction.use_gpu",
+    "--SiftExtraction.num_threads": "--FeatureExtraction.num_threads",
+    "--SiftExtraction.max_image_size": "--FeatureExtraction.max_image_size",
+    "--SiftMatching.use_gpu": "--FeatureMatching.use_gpu",
+    "--SiftMatching.num_threads": "--FeatureMatching.num_threads",
+}
+_COLMAP_MODERN: bool | None = None
+
+
+def colmap_is_modern(help_text: str | None = None) -> bool:
+    """True when COLMAP uses the 4.x option names (probed once)."""
+    global _COLMAP_MODERN
+    if help_text is not None:
+        return "FeatureExtraction.use_gpu" in help_text
+    if _COLMAP_MODERN is None:
+        try:
+            probe = subprocess.run(["colmap", "feature_extractor", "--help"], check=False,
+                                   capture_output=True, text=True)
+            _COLMAP_MODERN = "FeatureExtraction.use_gpu" in (probe.stdout or "") + (probe.stderr or "")
+        except Exception:  # noqa: BLE001 - no colmap on PATH: keep legacy names
+            _COLMAP_MODERN = False
+    return _COLMAP_MODERN
+
+
+def colmap_args(cmd: list[str], modern: bool | None = None) -> list[str]:
+    """Rewrite a colmap command line for the installed COLMAP version.
+
+    On 4.x the vocab-tree path is dropped as well: the flickr .bin we pin is
+    the legacy FLANN format, which 4.x refuses to read, and with the option
+    left empty COLMAP downloads the current tree for the feature type itself.
+    """
+    if not cmd or cmd[0] != "colmap":
+        return cmd
+    if modern is None:
+        modern = colmap_is_modern()
+    if not modern:
+        return cmd
+    out: list[str] = []
+    skip_next = False
+    for i, arg in enumerate(cmd):
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in ("--VocabTreeMatching.vocab_tree_path", "--SequentialMatching.vocab_tree_path"):
+            skip_next = i + 1 < len(cmd)
+            continue
+        out.append(_COLMAP4_RENAMES.get(arg, arg))
+    return out
+
+
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    cmd = colmap_args(list(cmd))
     print(f"[recon] $ {' '.join(cmd)}", flush=True)
     return subprocess.run(cmd, check=False, **kwargs)
 
@@ -562,6 +626,79 @@ def _largest_sparse_model(processed: Path) -> Path | None:
     return best
 
 
+_DISTORTION_KEYS = ("k1", "k2", "k3", "k4", "p1", "p2")
+
+
+def prepare_training_size(processed: Path, width: int, height: int, quality: int = 95) -> dict:
+    """Undistort and resize the training images to exactly ``width`` x ``height``.
+
+    Why do it here instead of letting nerfstudio downscale:
+
+    * nerfstudio only downscales by integer factors, and 1/2 (960x540) throws
+      away more detail than memory requires.
+    * Its own undistort crops to the valid ROI, which for our lens is
+      1919x1079 — an odd size, off gsplat's 16-px tile grid.
+    * The pinned CPU image cache rounds every frame up to a power of two:
+      1920x1080 costs an 8 MiB block, 1536x864 (0.8x, 96x54 tiles) fits in
+      4 MiB. Half the host RAM per frame for 80% of the linear resolution.
+
+    The camera becomes PINHOLE with intrinsics re-expressed in the new size, so
+    nerfstudio skips undistortion and trains on exactly these pixels. Poses are
+    untouched: undistortion and scaling only change the intrinsics.
+    """
+    import cv2  # in the worker image via opencv (nerfstudio dependency)
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+
+    transforms_path = processed / "transforms.json"
+    data = json.loads(transforms_path.read_text(encoding="utf-8"))
+    frames = data["frames"]
+    if any(key in frame for frame in frames for key in ("fl_x", "w", "k1")):
+        raise ValueError("per-frame intrinsics are not supported by --train-size")
+    src_w, src_h = int(data["w"]), int(data["h"])
+    K = np.array([[data["fl_x"], 0.0, data["cx"]], [0.0, data["fl_y"], data["cy"]], [0.0, 0.0, 1.0]])
+    dist = np.array([float(data.get(k, 0.0)) for k in ("k1", "k2", "p1", "p2")]
+                    + ([float(data["k3"])] if "k3" in data else []))
+    distorted = data.get("camera_model", "OPENCV") != "PINHOLE" and bool(np.any(dist != 0))
+    if data.get("camera_model") not in (None, "OPENCV", "PINHOLE"):
+        raise ValueError(f"--train-size handles OPENCV/PINHOLE cameras, not {data.get('camera_model')}")
+
+    if distorted:
+        new_K, (rx, ry, rw, rh) = cv2.getOptimalNewCameraMatrix(K, dist, (src_w, src_h), 0)
+        maps = cv2.initUndistortRectifyMap(K, dist, None, new_K, (src_w, src_h), cv2.CV_32FC1)
+    else:
+        new_K, (rx, ry, rw, rh), maps = K, (0, 0, src_w, src_h), None
+    sx, sy = width / rw, height / rh
+
+    def convert(frame: dict) -> None:
+        path = processed / frame["file_path"]
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise FileNotFoundError(path)
+        if image.shape[1] != src_w or image.shape[0] != src_h:
+            raise ValueError(f"{path.name} is {image.shape[1]}x{image.shape[0]}, transforms say {src_w}x{src_h}")
+        if maps is not None:
+            image = cv2.remap(image, maps[0], maps[1], cv2.INTER_LINEAR)
+        image = image[ry:ry + rh, rx:rx + rw]
+        image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        list(pool.map(convert, frames))
+
+    data.update({
+        "w": width, "h": height,
+        "fl_x": float(new_K[0, 0]) * sx, "fl_y": float(new_K[1, 1]) * sy,
+        "cx": (float(new_K[0, 2]) - rx) * sx, "cy": (float(new_K[1, 2]) - ry) * sy,
+        "camera_model": "PINHOLE",
+    })
+    for key in _DISTORTION_KEYS:
+        data.pop(key, None)
+    transforms_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return {"frames": len(frames), "from": f"{src_w}x{src_h}", "roi": [rx, ry, rw, rh],
+            "to": f"{width}x{height}", "fl_x": round(data["fl_x"], 2), "undistorted": distorted}
+
+
 def count_registered_images(processed_dir: Path) -> int:
     transforms = processed_dir / "transforms.json"
     if not transforms.exists():
@@ -875,6 +1012,12 @@ def main() -> int:  # noqa: PLR0911, PLR0915
     parser.add_argument("--downscale", type=int, default=2)
     parser.add_argument("--train-args", default="[]", help="JSON list of ns-train args")
     parser.add_argument("--keep-checkpoint", action="store_true")
+    parser.add_argument(
+        "--train-size", default=None, metavar="WxH",
+        help="--train-only: undistort and resize every training image to exactly WxH "
+             "(e.g. 1536x864) and rewrite transforms.json as a PINHOLE camera, so "
+             "nerfstudio trains at that size without its own undistort crop.",
+    )
     # Lab knobs (also safe in prod): reduce vocab-tree candidates per query
     # and the SIFT image size cap. Defaults preserve historical behaviour.
     parser.add_argument(
@@ -1042,6 +1185,10 @@ def main() -> int:  # noqa: PLR0911, PLR0915
             shutil.move(str(images), str(processed_images))
             images.mkdir(parents=True, exist_ok=True)
         print(f"[train-only] {frame_count} frames, dataset unpacked, images at {processed_images}", flush=True)
+        if args.train_size:
+            width, height = (int(v) for v in args.train_size.lower().split("x"))
+            info = prepare_training_size(processed, width, height)
+            print(f"[train-only] training set undistorted and resized: {info}", flush=True)
 
         load_dir: Path | None = None
         if args.refine_mode:

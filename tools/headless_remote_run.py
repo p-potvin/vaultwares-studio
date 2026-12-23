@@ -122,7 +122,9 @@ def main() -> int:
         print("[run] --yes not given: remote stage will fall back to the local quick path")
 
     if args.resume_job:
-        resume_job_dir = ROOT / "data" / "jobs" / args.resume_job
+        from vaultwares_studio.pipeline import JOBS_DIR, find_job_dir
+
+        resume_job_dir = find_job_dir(args.resume_job) or JOBS_DIR / args.resume_job
         resume_manifest_path = resume_job_dir / "manifest.json"
         if not resume_manifest_path.exists():
             print(f"[resume] manifest not found: {resume_manifest_path}", file=sys.stderr)

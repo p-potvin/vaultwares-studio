@@ -41,7 +41,27 @@ LIBRARY_MODULES = (
     "camera_calibration.py",
 )
 
+# Spaces built from a Dockerfile other than docker/da3/Dockerfile.
+DOCKERFILE_BY_SPACE = {
+    "vw-studio-gs": ROOT / "docker" / "gs" / "Dockerfile",
+}
+
 README_BY_SPACE = {
+    "vw-studio-gs": """---
+title: VW Studio GS
+emoji: "🧪"
+colorFrom: indigo
+colorTo: green
+sdk: docker
+pinned: false
+---
+
+
+Current-generation reconstruction image for VaultWares Studio (Nov 2026):
+COLMAP 4.2.1 (CUDA, global mapper, Caspar GPU BA), torch 2.7.1+cu126,
+gsplat 1.5.3, nerfstudio main (splatfacto MCMC + bilateral grid), DA3.
+Build-only Space: the container idles; HF Jobs run the image.
+""",
     "vw-studio-da3": """---
 title: VW Studio DA3
 emoji: "\U0001F50D"
@@ -106,7 +126,7 @@ def main() -> int:
         repo_type="space",
     )
     api.upload_file(
-        path_or_fileobj=str(DA3_DIR / "Dockerfile"),
+        path_or_fileobj=str(DOCKERFILE_BY_SPACE.get(args.space, DA3_DIR / "Dockerfile")),
         path_in_repo="Dockerfile",
         repo_id=repo_id,
         repo_type="space",

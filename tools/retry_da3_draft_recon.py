@@ -18,15 +18,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from vaultwares_studio.pipeline import load_job_manifest, DigitalTwinStudioRunner  # noqa: E402
+from vaultwares_studio.pipeline import load_job_manifest, DigitalTwinStudioRunner, job_roots  # noqa: E402
 from vaultwares_studio.runners.hf_jobs import HfJobsStageRunner, HfJobsConfig  # noqa: E402
 
 
 def main() -> int:
     job_id = sys.argv[1]
     manifest_candidates = [
-        ROOT / "data" / "jobs" / job_id / "manifest.json",
-        Path("D:/vaultwares-studio-jobs/data/jobs") / job_id / "manifest.json",
+        root / job_id / "manifest.json" for root in job_roots()
     ]
     manifest_path = next((p for p in manifest_candidates if p.exists()), None)
     if manifest_path is None:

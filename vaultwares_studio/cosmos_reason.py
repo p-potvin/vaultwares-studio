@@ -483,7 +483,14 @@ class FrameSource:
     """The frames the capture cameras saw, from frames.zip or a frames/ dir."""
 
     def __init__(self, job_dir: Path):
-        self.zip_path = job_dir / "reconstruction" / "remote_out" / "frames.zip"
+        # remote_out/frames.zip was the worker's echo of its input; newer runs
+        # don't write it, so fall back to the input copies the job uploaded.
+        candidates = [
+            job_dir / "reconstruction" / "remote_out" / "frames.zip",
+            job_dir / "reconstruction" / "frames.zip",
+            job_dir / "staging" / "frames.zip",
+        ]
+        self.zip_path = next((p for p in candidates if p.exists()), candidates[0])
         self.dir = job_dir / "frames"
         self._zip: zipfile.ZipFile | None = None
         self._names: list[str] = []

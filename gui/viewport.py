@@ -29,6 +29,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote, unquote
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QUrl, Signal, Slot
 from PySide6.QtWidgets import (
@@ -117,7 +118,10 @@ class _ViewerRequestHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def translate_path(self, path: str) -> str:
-        clean = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+        # Decode %20 etc. like the stock handler does: without it any dropped
+        # file with a space or accent in its name 404s, which the viewer
+        # reports only as "Could not load one or more scenes".
+        clean = unquote(path.split("?", 1)[0].split("#", 1)[0]).lstrip("/")
         if clean.startswith("job/"):
             job_root = self._viewer_server.job_root
             if job_root is None:
@@ -530,7 +534,8 @@ class ViewportPanel(QFrame):
                     scene = packed
         self._server.job_root = scene.parent
         url = QUrl(self._server.url())
-        query = [f"scene=job/{scene.name}"]
+        # Escaped: URLSearchParams reads "+" as a space and "&"/"#" end the value.
+        query = [f"scene={quote('job/' + scene.name)}"]
         frame = self._framing_from_ply(path if path.suffix.lower() == ".ply" else None)
         if frame:
             query.append(frame)

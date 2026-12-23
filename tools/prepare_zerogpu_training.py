@@ -86,27 +86,56 @@ FLAVOR_RAM_GB = {
 }
 
 # ``--pipeline.datamanager.cache-images cpu`` holds every training image in host
-# RAM, uncompressed, for the whole run. That is the dominant allocation and it
-# scales linearly with frame count and pixels, before splatfacto has allocated
-# anything for the model.
+# RAM for the whole run, as uint8 — and then pins it. ``pin_memory()`` goes
+# through PyTorch's CachingHostAllocator, which rounds every block up to the
+# next power of two (torch 2.1.2 and 2.7.1 alike). A 1920x1080 frame is 6.2 MB
+# raw but costs an 8 MiB pinned block; 1536x864 is 4.0 MB and fits in 4 MiB.
+# So the real cost is a step function of resolution, not frames x pixels x 3.
 #
-# Measured, on l4x1 with 30 GB:
+# Calibrated on the one run with memory heartbeats (17 Sep, thorough3, 2000
+# frames 1920x1080, a10g-large): the cgroup went 12.9 -> 33.3 GB while caching,
+# 10.2 MB per frame = 8.39 pinned + 0.29 x raw (allocator fragmentation from
+# the threaded decode/undistort). Peak 36.8 GB once training started.
 #
-#   frames  cache    share of RAM   outcome
-#      500   3.1 GB      10%        completed
-#     1600  10.0 GB      33%        completed
-#     2000  12.4 GB      41%        OOMKilled after 271 min and $3.62
+# Outcomes on l4x1 (30 GB), full resolution:
 #
-# The gaussian model, its Adam moments and the densification buffers take the
-# rest, and they grow with the scene rather than with the frame count, so the
-# cache cannot be allowed near half of RAM. One third is the largest share that
-# has actually survived, and that is where the gate sits.
-CACHE_SHARE_LIMIT = 1.0 / 3.0
+#   frames  per-frame cost  outcome
+#      500      5.1 GB      completed
+#     1600     16.3 GB      completed
+#     2000     20.4 GB      OOMKilled after 271 min and $3.62
+#
+# Everything that is not the cache (CUDA context, inputs on /tmp, model,
+# optimizer, checkpoint saves) must therefore fit in more than 9.6 and at most
+# 13.7 GB. The gate assumes the top of that range: the largest overhead that is
+# still consistent with the 1600-frame run surviving. That overhead grows with
+# the gaussian count, so a run that keeps more gaussians (lower cull alpha) is
+# closer to the edge than the 1600-frame run was.
+FIXED_OVERHEAD_GB = 13.65  # 30 GB - 1600 x 10.2 MB, rounded down so the surviving run passes
+FRAGMENTATION = 0.29
+
+
+def _pow2_ceil(n: int) -> int:
+    return 1 << max(0, (int(n) - 1).bit_length())
 
 
 def image_cache_gb(frames: int, width: int, height: int) -> float:
-    """Host RAM the CPU image cache will hold, in GB."""
+    """Raw uint8 size of the image cache, in GB (before pinning)."""
     return frames * width * height * 3 / 1e9
+
+
+def per_frame_gb(width: int, height: int) -> float:
+    """Host RAM one cached frame really costs: pinned block + fragmentation."""
+    raw = width * height * 3
+    return (_pow2_ceil(raw) + FRAGMENTATION * raw) / 1e9
+
+
+def training_memory_gb(frames: int, width: int, height: int) -> float:
+    """Predicted peak host RAM of a splatfacto run with a CPU image cache."""
+    return FIXED_OVERHEAD_GB + frames * per_frame_gb(width, height)
+
+
+def max_frames(ram_gb: float, width: int, height: int) -> int:
+    return max(0, int((ram_gb - FIXED_OVERHEAD_GB) / per_frame_gb(width, height)))
 
 
 def check_host_memory(frames: int, width: int, height: int, flavors: list[str],
@@ -124,48 +153,51 @@ def check_host_memory(frames: int, width: int, height: int, flavors: list[str],
     nothing is uploaded — no splat, no checkpoint, no partial result.
     """
     cache = image_cache_gb(frames, width, height)
+    need = training_memory_gb(frames, width, height)
     kept, dropped = [], []
     for flavor in flavors:
         ram = FLAVOR_RAM_GB.get(flavor)
         if ram is None:
-            log(f"[prepare] unknown RAM for flavor {flavor}; keeping it, cache is {cache:.1f} GB")
+            log(f"[prepare] unknown RAM for flavor {flavor}; keeping it, predicted peak is {need:.1f} GB")
             kept.append(flavor)
             continue
-        share = cache / ram
-        note = f"{flavor} ({ram} GB) = {share:.0%}"
-        if share <= CACHE_SHARE_LIMIT:
+        note = f"{flavor} ({ram} GB): predicted peak {need:.1f} GB ({need / ram:.0%})"
+        if need <= ram:
             kept.append(flavor)
-            log(f"[prepare] image cache {cache:.1f} GB on {note} of host memory — within the safe share")
+            edge = " — at the measured edge, little headroom" if need > 0.95 * ram else ""
+            log(f"[prepare] {frames} frames at {width}x{height}, image cache {cache:.1f} GB raw; {note}{edge}")
         else:
             dropped.append(note)
 
     if dropped and allow_over:
-        log("[prepare] OVER the safe share on " + "; ".join(dropped)
+        log("[prepare] OVER the predicted RAM on " + "; ".join(dropped)
             + " — kept anyway because --allow-memory-risk was given")
         return list(flavors)
     for note in dropped:
-        log(f"[prepare] dropping {note} of host memory, over the {CACHE_SHARE_LIMIT:.0%} "
-            "that has been shown to survive")
+        log(f"[prepare] dropping {note}")
     if kept:
         return kept
 
-    roomier = [f for f, r in sorted(FLAVOR_RAM_GB.items(), key=lambda kv: kv[1])
-               if cache / r <= CACHE_SHARE_LIMIT]
+    roomier = [f for f, r in sorted(FLAVOR_RAM_GB.items(), key=lambda kv: kv[1]) if need <= r]
     smallest_ram = min((FLAVOR_RAM_GB.get(f, 0) for f in flavors), default=0)
-    safe_frames = int(CACHE_SHARE_LIMIT * smallest_ram * 1e9 / (width * height * 3)) if smallest_ram else 0
+    safe_frames = max_frames(smallest_ram, width, height) if smallest_ram else 0
     advice = (f"Either subsample to about {safe_frames} frames (--subsample "
-              f"{max(2, round(frames / max(safe_frames, 1)))}), or use a flavor with more RAM "
+              f"{max(2, round(frames / max(safe_frames, 1)))}), train at 1536x864 or below "
+              f"(half the pinned cost per frame), or use a flavor with more RAM "
               f"(--flavor {roomier[0]})" if roomier and safe_frames else
               "Use a flavor with more RAM, or subsample")
     raise SystemExit(
-        f"[prepare] image cache {cache:.1f} GB fits none of {flavors}.\n"
-        f"  A 2000-frame run at this size was OOMKilled after 271 minutes and $3.62.\n"
+        f"[prepare] {frames} frames at {width}x{height} (image cache {cache:.1f} GB raw, "
+        f"{need:.1f} GB predicted peak) fits none of {flavors}.\n"
+        f"  A 2000-frame run at 1920x1080 was OOMKilled on l4x1 after 271 minutes and $3.62.\n"
         f"  {advice}, or pass --allow-memory-risk to override."
     )
 
 
 def _job_dir(job_id: str) -> Path:
-    for base in (ROOT / "data" / "jobs", Path("D:/vaultwares-studio-jobs/data/jobs")):
+    from vaultwares_studio.pipeline import job_roots
+
+    for base in job_roots():
         if (base / job_id / "manifest.json").exists():
             return base / job_id
     raise SystemExit(f"No manifest.json found for {job_id}")
@@ -370,9 +402,13 @@ def submit(job_dir: Path, staging: Path, iterations: int, flavors: list[str], sc
             "est_minutes": est_minutes, "timeout_seconds": timeout_seconds,
             "command": command,
             # A refine reuses what the first run already banked in the
-            # artifact dataset: ~750 MB that never leaves the Hub.
+            # artifact dataset: ~750 MB that never leaves the Hub. frames.zip
+            # is not listed: a refine shares the base run's prefix, so the
+            # bootstrap's in/* pull already brings the base run's frames.zip.
+            # (out/frames.zip was only ever an echo of it, and is no longer
+            # written.) The compact out/processed_min.zip replaces the
+            # image-bearing in/ one by name, as before.
             "extra_repo_inputs": ([
-                f"jobs/{manifest.job_id}/reconstruction/out/frames.zip",
                 f"jobs/{manifest.job_id}/reconstruction/out/processed_min.zip",
                 f"jobs/{manifest.job_id}/reconstruction/out/model.zip",
             ] if refine else []),

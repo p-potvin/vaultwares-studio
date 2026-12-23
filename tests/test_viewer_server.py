@@ -35,3 +35,18 @@ def test_viewer_server_serves_app_and_job(tmp_path):
         assert status in (200, 404)  # normalized by http.server; never escapes
     finally:
         server.close()
+
+
+def test_server_serves_file_names_with_spaces_and_accents(tmp_path):
+    import urllib.request
+
+    from gui.viewport import ViewerServer
+
+    (tmp_path / "my scan é+1.splat").write_bytes(b"\0" * 32)
+    server = ViewerServer()
+    server.job_root = tmp_path
+    try:
+        with urllib.request.urlopen(server.url("job/my%20scan%20%C3%A9%2B1.splat")) as response:
+            assert response.status == 200 and len(response.read()) == 32
+    finally:
+        server.close()

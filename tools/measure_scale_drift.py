@@ -38,7 +38,9 @@ from vaultwares_studio.camera_scene import scene_frame_transform  # noqa: E402
 from vaultwares_studio.robot_lab.occupancy import _frame_in_scene, _ground_plane  # noqa: E402
 from vaultwares_studio.tsdf_volume import load_streaming_frames  # noqa: E402
 
-JOB_ROOTS = (ROOT / "data" / "jobs", Path("D:/vaultwares-studio-jobs/data/jobs"))
+from vaultwares_studio.pipeline import job_roots  # noqa: E402
+
+JOB_ROOTS = tuple(job_roots())
 
 
 def _job_dir(job_id: str) -> Path:

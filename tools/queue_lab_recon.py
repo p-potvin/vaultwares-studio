@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT))
 from huggingface_hub import HfApi  # noqa: E402
 
 from vaultwares_studio.pipeline import (  # noqa: E402
+    job_roots,
     DigitalTwinStudioRunner,
     StageState,
     create_job_manifest,
@@ -113,8 +114,7 @@ def main() -> int:
         # Reuse path: prior crash already produced frames + frames.zip. Load the
         # existing manifest, skip extraction, jump straight to Job A submission.
         manifest_candidates = [
-            ROOT / "data" / "jobs" / args.reuse_job / "manifest.json",
-            Path("D:/vaultwares-studio-jobs/data/jobs") / args.reuse_job / "manifest.json",
+            root / args.reuse_job / "manifest.json" for root in job_roots()
         ]
         manifest_path = next((p for p in manifest_candidates if p.exists()), None)
         if manifest_path is None:

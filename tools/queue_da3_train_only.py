@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from vaultwares_studio.pipeline import load_job_manifest  # noqa: E402
+from vaultwares_studio.pipeline import job_roots, load_job_manifest  # noqa: E402
 from vaultwares_studio.presets import get_preset  # noqa: E402
 from vaultwares_studio.runners import (  # noqa: E402
     CancelToken,
@@ -45,8 +45,7 @@ def main() -> int:
     preset = get_preset(args.preset)
 
     manifest_candidates = [
-        ROOT / "data" / "jobs" / args.job / "manifest.json",
-        Path("D:/vaultwares-studio-jobs/data/jobs") / args.job / "manifest.json",
+        root / args.job / "manifest.json" for root in job_roots()
     ]
     manifest_path = next((p for p in manifest_candidates if p.exists()), None)
     if manifest_path is None:

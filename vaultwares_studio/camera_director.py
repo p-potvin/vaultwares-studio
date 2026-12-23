@@ -19,15 +19,15 @@ class CameraShot:
 def _preset_shots() -> list[CameraShot]:
     return [
         CameraShot(
-            name="Entrance View",
-            description="Safe establishing shot from the doorway aimed into the room.",
+            name="Establishing View",
+            description="Eye-level shot from the edge of the scene toward its centre.",
             position=(0.0, 1.6, 4.8),
             target=(0.0, 1.2, 0.0),
             source="preset",
         ),
         CameraShot(
-            name="Workbench Orbit",
-            description="Three-quarter view that circles the main subject area.",
+            name="Three-Quarter View",
+            description="Three-quarter view of the main subject area.",
             position=(2.6, 1.7, 2.8),
             target=(0.0, 1.0, 0.0),
             source="preset",
@@ -49,6 +49,9 @@ def _normalize(text: str) -> str:
 def _prompt_shots(prompt: str) -> list[CameraShot]:
     normalized = _normalize(prompt)
     shots: list[CameraShot] = []
+    if not normalized:
+        # No prompt means no prompt shots, not a guessed "hero" shot.
+        return shots
 
     if "door" in normalized or "entrance" in normalized:
         shots.append(

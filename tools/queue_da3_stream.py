@@ -26,7 +26,9 @@ from vaultwares_studio.runners.hf_jobs import HfJobsConfig, HfJobsStageRunner  #
 
 
 def _job_dir(job_id: str) -> Path:
-    for base in (ROOT / "data" / "jobs", Path("D:/vaultwares-studio-jobs/data/jobs")):
+    from vaultwares_studio.pipeline import job_roots
+
+    for base in job_roots():
         if (base / job_id / "manifest.json").exists():
             return base / job_id
     raise SystemExit(f"No manifest.json found for {job_id}")

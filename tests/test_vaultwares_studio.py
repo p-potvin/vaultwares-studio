@@ -141,3 +141,12 @@ def test_refine_base_frames_merge_missing_zip_is_noop(tmp_path):
 
     files = sorted(p.name for p in runner.frames_dir.glob("*.jpg"))
     assert files == ["frame_00001.jpg"]
+
+
+def test_blank_camera_prompt_adds_no_prompt_shots():
+    from vaultwares_studio.pipeline import DEFAULT_CAMERA_PROMPT
+
+    assert DEFAULT_CAMERA_PROMPT == ""
+    bundle = build_camera_bundle("   ")
+    assert bundle["promptPlan"] == []
+    assert len(bundle["allShots"]) == len(bundle["presets"]) == 3
