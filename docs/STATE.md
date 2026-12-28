@@ -4,7 +4,7 @@ Read this first every session; update it before you stop. Keep it under about 20
 `docs/state/SESSIONS.md` (newest first) or a dated file under `docs/state/`.
 
 Owner: michael
-Last updated: Sat, 12 Dec 2026 17:40 (Claude, cloud session, ownership sweep)
+Last updated: Mon, 28 Dec 2026 15:20 (Claude, cloud session, virtual museum plan)
 
 ## Mandate
 
@@ -19,7 +19,8 @@ Not checked: this file was created from a cloud session that can't reach the PC.
 
 ## In flight
 
-- None open on GitHub.
+- Virtual museum, research and plan only (branch `vw-claude/practical-cray-xhs05b`):
+  `docs/plans/plan-virtual-museum-20261228.md`. No museum code yet.
 
 ## Next actions
 
@@ -28,10 +29,13 @@ for his merge.
 
 1. Next session on the PC: fill in Live now (host, port, runnable, verified version) and the Mandate in
    michael's words.
+2. Virtual museum, laptop session: start at phase 0 in the plan (section 9). It can begin on the default answers.
 
 ## Operator asks
 
-(none)
+- **Virtual museum (Mon, 28 Dec 2026):** five questions, each with a default, in section 11 of the plan. The two that
+  change the most: who visits (default: only us), and which style of museum (default: bright modern gallery). Blocks:
+  nothing until phase 2.
 
 ## Decisions on record
 
