@@ -4,7 +4,7 @@ Read this first every session; update it before you stop. Keep it under about 20
 `docs/state/SESSIONS.md` (newest first) or a dated file under `docs/state/`.
 
 Owner: michael
-Last updated: Mon, 28 Dec 2026 15:20 (Claude, cloud session, virtual museum plan)
+Last updated: Mon, 28 Dec 2026 15:30 (Claude, cloud session, virtual museum plan)
 
 ## Mandate
 
@@ -29,14 +29,16 @@ for his merge.
 
 1. Next session on the PC: fill in Live now (host, port, runnable, verified version) and the Mandate in
    michael's words.
-2. Virtual museum, laptop session: start at phase 0 in the plan (section 9). It can begin on the default answers.
+2. Virtual museum, laptop session: start at phase 0 in the plan (section 9). It can begin on the default answers. Have a
+   phone and a tablet at hand: they are part of the phase 0 and phase 1 gates.
 
 ## Operator asks
 
-- **Virtual museum (Mon, 28 Dec 2026):** five questions, each with a default, in section 11 of the plan. The two that
-  change the most: who visits (default: only us), and which style of museum (default: bright modern gallery). Blocks:
-  nothing until phase 2.
+- **Virtual museum (Mon, 28 Dec 2026):** four questions, each with a default, in section 11 of the plan. The one that
+  changes the most: which style of museum (default: bright modern gallery). Blocks: nothing until phase 2.
 
 ## Decisions on record
 
+- Mon, 28 Dec 2026, answered in the cloud session: the virtual museum is private and never commercial, and phone and
+  tablet support is important.
 - Sat, 12 Dec 2026, michael: this project is his (`Owner: michael`).
