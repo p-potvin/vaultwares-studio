@@ -1,4 +1,4 @@
-<!-- v1.0.0 -->
+<!-- v1.0.1 -->
 # Virtual museum: feasibility and plan (Mon, 28 Dec 2026)
 
 Status: **proposal, waiting for michael.** Cloud research and planning only; no museum code exists yet.
@@ -68,8 +68,15 @@ The painting problem, with the wall's gaussians scattered by 10 mm (errors are c
 | 4 cm | 0% | 0 | 0 |
 
 With 20 mm of scatter, 76% of the painting is still wrong at 4 cm. The fix is an invisible Spark `SplatEdit` box
-that removes splats from 6 cm behind the canvas to 25 cm in front, 4 cm wider than the canvas on each side. The frame
-has to cover that margin. The scatter values are my assumption. Measure a real trained wall before relying on them.
+that removes splats from 6 cm behind the canvas to 25 cm in front, 4 cm wider than the canvas on each side. Cutting to the
+exact canvas size instead still leaves up to 11% of the painting wrong at 2 cm.
+
+**The margin needs a backing panel.** With a thin frame or none, the 4 cm margin shows as dark flecks around the canvas.
+A flat wall-coloured panel behind the art, slightly larger than the cut so its edges sit inside the remaining splats,
+hides them. In the 8 cm of wall around the canvas, 2.2 to 2.7% was visibly off without the panel. With it, 0% was off
+seen straight on and at most 0.7% from 45 degrees ("off" is more than 20 here, because the wall itself varies). My test wall was one plain colour. A patterned or unevenly lit wall needs the panel textured from the wall.
+
+The scatter values are my assumption. Measure a real trained wall before relying on them.
 
 ## 4. The building: three candidates
 
@@ -174,10 +181,12 @@ This is the part michael can use now, while that pipeline is still being built.
   "kind": "painting",
   "title": { "en": "…", "qc": "…" },
   "artist": "…", "year": "…", "medium": { "en": "…", "qc": "…" },
-  "size_cm": { "w": 0, "h": 0, "d": 0 },
+  "size_m": { "w": 0, "h": 0, "d": 0 },
   "source_url": "…", "licence": "CC0", "public_ok": false
 }
 ```
+
+`size_m` is in metres, like the GLB and `museum.json`, so nothing needs converting. The label on screen can show centimetres.
 
 `public_ok` stays `false` until someone has checked the rights. A public build must skip everything that is not `true`.
 
@@ -189,8 +198,12 @@ This is the part michael can use now, while that pipeline is still being built.
 - **Looking closely:** walk up and press E or click. The camera glides to a good distance, paintings zoom and sculptures
   turn. Esc returns to the same spot.
 - **Hanging:** picture centres at 150 cm. Museums commonly use 57 to 60 inches (145 to 152 cm).
-- **Lighting:** baked light on the building, one captured environment map per room for reflections, one spotlight per
-  artwork. Only the nearest 4 to 6 spotlights are live, with shadows drawn once when the room loads.
+- **Lighting:** baked light on the building, one captured environment map per room for reflections, and a fixed pool of
+  4 to 6 real spotlights shared by the nearest artworks. When a spotlight changes artwork it fades out, moves, redraws its
+  shadow once (`light.shadow.needsUpdate = true`, with `light.shadow.autoUpdate = false`) and fades back in. Do not
+  switch lights on and off with `visible`: three.js compiles new shaders for each new number of lights, which can
+  stutter. Do not use the renderer-wide "draw shadows once" switch at room load either: a light that was off at that
+  moment gets no shadow later. Checked on three r188.
 - **Words:** every label and button in EN and QC, using `vaultwares-themes` tokens.
 - **Scope:** one visitor at a time in their own copy. Seeing other visitors is a separate project.
 
